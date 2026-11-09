@@ -46,6 +46,15 @@ jobs:
       - name: Build lc0 for iOS
         run: bash scripts/build_lc0.sh
 
+      # Newest Stockfish commit on master, pinned for this build.
+      - name: Resolve Stockfish commit
+        id: sf
+        run: |
+          sha="$(git ls-remote https://github.com/official-stockfish/Stockfish.git refs/heads/master | cut -f1)"
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "::notice::Stockfish master is $sha"
+
       - name: Cache Stockfish
         id: sfcache
         uses: actions/cache@v4
@@ -53,10 +62,12 @@ jobs:
           path: |
             app/Vendor/lib/libstockfish.a
             app/Vendor/stockfish.xcconfig
-          key: stockfish-ios-sf_19-${{ hashFiles('scripts/build_stockfish.sh') }}
+          key: stockfish-ios-${{ steps.sf.outputs.sha }}-${{ hashFiles('scripts/build_stockfish.sh') }}
 
       - name: Build Stockfish for iOS
         if: steps.sfcache.outputs.cache-hit != 'true'
+        env:
+          SF_REF: ${{ steps.sf.outputs.sha }}
         run: |
           # Logs need a sign-in on GitHub; annotations don't, so surface errors there.
           if ! bash scripts/build_stockfish.sh > "$RUNNER_TEMP/stockfish.log" 2>&1; then
