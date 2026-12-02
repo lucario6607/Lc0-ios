@@ -11,6 +11,7 @@ permissions:
 
 concurrency:
   group: bt6-coreml
+  cancel-in-progress: true
 
 jobs:
   compile:
@@ -19,6 +20,7 @@ jobs:
     env:
       RELEASE_ID: "465770277"
       NET: BT6-1024x24x32h-swa-7000000.pb.gz
+      NET_URL: https://data.lczero.org/files/networks/contrib/BT6/BT6-1024x24x32h-swa-7000000.pb.gz
       SHA256: a6e4e1d730001d1657a3963f3619a687aa94040496fde9686badcee0053fd5bc
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +40,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if curl -fsSL --retry 2 --connect-timeout 20 --max-time 300 "$NET_URL" -o "$NET" &&
+             echo "$SHA256  $NET" | shasum -a 256 -c; then
+            exit 0
+          fi
+          echo "Falling back to the staged checkpoint"
           endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
           test "$(gh api "$endpoint" --jq '.draft')" = true
           for retry in {1..45}; do
