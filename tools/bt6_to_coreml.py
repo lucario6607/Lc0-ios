@@ -162,7 +162,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--policy-head", default="vanilla")
     parser.add_argument("--value-head", default="winner")
-    parser.add_argument("--batch-sizes", default="1,2,4")
+    parser.add_argument("--batch-sizes", default="1")
     parser.add_argument("--build-only", action="store_true",
                         help="Validate the MIL graph on hosts without Core ML")
     args = parser.parse_args()

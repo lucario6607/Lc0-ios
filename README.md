@@ -83,13 +83,14 @@ original `.pb.gz` on a Mac with Xcode and a C++20 compiler. Use Python 3.11 or
 
 ```sh
 python -m pip install 'numpy==1.26.4' 'coremltools==9.0' 'torch==2.7.0' onnx
-bash tools/package_bt6_coreml.sh /path/to/BT6-1024x24x32h-swa-7000000.pb.gz out 1,2,4 vanilla
+bash tools/package_bt6_coreml.sh /path/to/BT6-1024x24x32h-swa-7000000.pb.gz out 1 vanilla
 ```
 
 Import the resulting `.lc0coreml.aar` from Files under **Networks** and select
 the native **Core ML** backend on iOS 18 or later. The optional last argument
 selects a policy head and defaults to `vanilla`. The value head defaults to
 `winner`, using the checkpoint's INT8 refit.
+The default is batch 1. Larger batches require a separate Core ML runtime check.
 
 This path reuses Kovax's native buffer builder and Lepned's portable BT6
 graph. Core ML stores the calibrated INT8 weight codes and the graph applies

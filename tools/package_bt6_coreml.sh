@@ -8,7 +8,7 @@ fi
 tools="$(cd "$(dirname "$0")" && pwd)"
 net="$1"
 out="$2"
-sizes="${3:-1,2,4}"
+sizes="${3:-1}"
 policy="${4:-vanilla}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

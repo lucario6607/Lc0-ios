@@ -59,7 +59,7 @@ jobs:
       - name: Convert and compile for iOS
         env:
           OMP_NUM_THREADS: "2"
-        run: bash tools/package_bt6_coreml.sh "$NET" out 1,2,4
+        run: bash tools/package_bt6_coreml.sh "$NET" out 1
       - name: Save the compiled archive to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
