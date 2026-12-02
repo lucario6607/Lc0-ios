@@ -1,0 +1,33 @@
+name: Stage BT6 release download
+
+on:
+  push:
+    branches: [bt6-coreml-release]
+
+permissions:
+  contents: write
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: "465809669"
+      SOURCE_ASSET: "820546322"
+      FILE: BT6-1024x24x32h-swa-7000000-int8-ane.lc0coreml.aar
+      SHA256: a55249191da9a7d835b613da82bd49aa3b48b5949bdc065ad3dc3eebcff7dd04
+    steps:
+      - name: Verify and copy the compiled archive into the release draft
+        run: |
+          release="repos/$GITHUB_REPOSITORY/releases/$RELEASE"
+          test "$(gh api "$release" --jq '.draft')" = true
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$SOURCE_ASSET" > "$FILE"
+          echo "$SHA256  $FILE" | sha256sum -c
+          upload="$(gh api "$release" --jq '.upload_url | split("{")[0]')"
+          curl --fail-with-body --silent --show-error \
+            --request POST --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Content-Type: application/octet-stream' \
+            --data-binary "@$FILE" "$upload?name=$FILE" > archive.json
+          jq -e --arg sha "sha256:$SHA256" '.state == "uploaded" and .digest == $sha' archive.json
