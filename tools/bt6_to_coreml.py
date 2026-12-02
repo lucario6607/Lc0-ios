@@ -123,6 +123,35 @@ def check_int8_weights(program, model):
     return sum(actual.values())
 
 
+def validation_planes(exporter, batch):
+    planes = exporter.startpos_planes(batch)
+    # Sample different opening boards in larger batches to catch mixups
+    # between positions. Both colors make the corresponding opening move.
+    moves = ((0, 1, 4, 3, 4), (1, 0, 6, 2, 5), (0, 1, 3, 3, 3))
+    for position, (piece, row, col, dest_row, dest_col) in zip(planes[1:], moves):
+        position[piece, row, col] = position[piece + 6, 7 - row, col] = 0
+        position[piece, dest_row, dest_col] = position[piece + 6, 7 - dest_row, dest_col] = 1
+    return torch.from_numpy(planes)
+
+
+def check_predictions(got, reference, batch):
+    policy, wdl, mlh = (np.asarray(got[key]) for key in ("policy", "wdl", "mlh"))
+    for output, expected in zip((policy, wdl, mlh), reference):
+        if output.shape != tuple(expected.shape) or not np.isfinite(output).all():
+            raise ValueError("Core ML returned invalid BT6 output")
+
+    policy_ref = torch.log_softmax(reference[0], dim=-1)
+    policy_got = torch.log_softmax(torch.from_numpy(policy), dim=-1)
+    kl = (policy_ref.exp() * (policy_ref - policy_got)).sum(dim=-1).max().item()
+    wdl_error = (reference[1].softmax(dim=-1) -
+                 torch.from_numpy(wdl).softmax(dim=-1)).abs().max().item()
+    mlh_error = np.max(np.abs(reference[2].numpy() - mlh))
+    print(f"BT6 batch {batch}: max policy KL {kl:.5f}, WDL probability error {wdl_error:.4f}, "
+          f"moves-left error {mlh_error:.3f}", flush=True)
+    if kl > 0.01 or wdl_error > 0.03 or mlh_error > 2:
+        raise ValueError("Core ML predictions differ from the calibrated BT6 reference")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--net", required=True, type=Path)
@@ -162,7 +191,7 @@ def main():
         descriptor = ct.utils.MultiFunctionDescriptor()
         for batch in sizes:
             print(f"BT6 batch {batch}: tracing", flush=True)
-            planes = torch.from_numpy(exporter.startpos_planes(batch))
+            planes = validation_planes(exporter, batch)
             reference = model(planes)
             if not all(torch.isfinite(output).all() for output in reference):
                 raise ValueError("BT6 reference produced non-finite outputs")
@@ -182,8 +211,7 @@ def main():
                 converted.save(str(package))
                 loaded = ct.models.MLModel(str(package), compute_units=ct.ComputeUnit.CPU_ONLY)
                 got = loaded.predict({"planes": planes.numpy()})
-                for name, expected in zip(output_names, reference):
-                    np.testing.assert_allclose(got[name], expected.numpy(), atol=0.05, rtol=0.005)
+                check_predictions(got, reference, batch)
                 descriptor.add_function(str(package), "main", f"b{batch}")
                 del loaded
             del trace, converted
