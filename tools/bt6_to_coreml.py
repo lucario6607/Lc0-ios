@@ -228,7 +228,9 @@ def main():
                 compressed = check_int8_weights(converted, model)
                 print(f"BT6 batch {batch}: MIL built with {compressed} INT8 matrices", flush=True)
             else:
-                check_int8_weights(converted._get_mil_internal(), model)
+                # The accessor deep-copies the whole graph and can hit Python's
+                # recursion limit on BT6. This check only reads the program.
+                check_int8_weights(converted._mil_program, model)
                 package = tmp / f"b{batch}.mlpackage"
                 converted.save(str(package))
                 units = ct.ComputeUnit.CPU_AND_NE if args.ane else ct.ComputeUnit.CPU_ONLY
