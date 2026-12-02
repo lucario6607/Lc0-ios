@@ -19,6 +19,7 @@ import torch
 from torch import nn
 from coremltools.converters.mil.frontend.torch.ops import logical_and, logical_not, logical_or
 from coremltools.converters.mil.frontend.torch.torch_op_registry import _TORCH_OPS_REGISTRY
+from coremltools.converters.mil.mil import types
 
 
 def register_relation_ops():
@@ -43,9 +44,11 @@ def read_buffers(path):
 
 
 class CalibratedLinear(nn.Module):
-    def __init__(self, tensors, stem, reciprocal):
+    def __init__(self, tensors, stem, reciprocal, ane):
         super().__init__()
-        self.weight = nn.Parameter(torch.from_numpy(tensors[stem + "/w"].astype(np.float32)),
+        self.ane = ane
+        dtype = np.float16 if ane else np.float32
+        self.weight = nn.Parameter(torch.from_numpy(tensors[stem + "/w"].astype(dtype)),
                                    requires_grad=False)
         for name, key in (("reciprocal", reciprocal), ("scale", stem + "/scale"),
                           ("bias", stem + "/bias")):
@@ -54,14 +57,21 @@ class CalibratedLinear(nn.Module):
         # calibrated output scales are applied after the dot product.
         for name, value in (("compression_type", [3]), ("quantization_n_bits", 8),
                             ("quantization_scale", [[1.0]]), ("zero_point", [[0]])):
-            self.register_buffer("_COREML_/weight/" + name, torch.tensor(value))
+            metadata = torch.tensor(value, dtype=self.weight.dtype if name == "quantization_scale" else None)
+            self.register_buffer("_COREML_/weight/" + name, metadata)
 
     def forward(self, x):
         codes = torch.floor(x * self.reciprocal + 0.5).clamp(-127, 127)
-        return nn.functional.linear(codes, self.weight) * self.scale + self.bias
+        if self.ane:
+            # The signed codes fit exactly in FP16 after division by 128.
+            # Scale before the projection to keep its FP16 output in range.
+            accum = nn.functional.linear((codes / 128).half(), self.weight).float() * 128
+        else:
+            accum = nn.functional.linear(codes, self.weight.float())
+        return accum * self.scale + self.bias
 
 
-def make_model(exporter, tensors, config):
+def make_model(exporter, tensors, config, ane=False):
     cfg = exporter.BT6Config.from_served(tensors, **config)
     projections = {}
     for block in range(cfg.layers):
@@ -72,7 +82,7 @@ def make_model(exporter, tensors, config):
             ("/ffn/dense1", "/ffn/dense1/i8", "/ln2/quant/r"),
             ("/ffn/dense2", "/ffn/dense2/i8", "/ffn/mid/i8/r"),
         ):
-            projections[p + suffix] = CalibratedLinear(tensors, p + stem, p + reciprocal)
+            projections[p + suffix] = CalibratedLinear(tensors, p + stem, p + reciprocal, ane)
 
     floats = {key: value for key, value in tensors.items()
               if "/i8/" not in key and "/quant/" not in key and
@@ -120,6 +130,12 @@ def check_int8_weights(program, model):
                      if op.op_type == "constexpr_blockwise_shift_scale" and op.data.val.dtype == np.int8)
     if actual != expected:
         raise ValueError("MIL did not preserve the checkpoint's signed INT8 weight codes")
+    if model.projections[0].ane:
+        fp16_projections = sum(op.op_type == "linear" and op.x.dtype == types.fp16
+                               and op.weight.op.op_type == "constexpr_blockwise_shift_scale"
+                               for op in program.functions["main"].operations)
+        if fp16_projections != len(model.projections):
+            raise ValueError(f"Expected {len(model.projections)} FP16 linear ops, found {fp16_projections}")
     return sum(actual.values())
 
 
@@ -163,6 +179,7 @@ def main():
     parser.add_argument("--policy-head", default="vanilla")
     parser.add_argument("--value-head", default="winner")
     parser.add_argument("--batch-sizes", default="1")
+    parser.add_argument("--ane", action="store_true", help="Use FP16 on the large INT8-weight projections")
     parser.add_argument("--build-only", action="store_true",
                         help="Validate the MIL graph on hosts without Core ML")
     args = parser.parse_args()
@@ -185,14 +202,18 @@ def main():
                        check=True)
         raw.unlink()
         tensors, config = read_buffers(packed)
-        model = make_model(exporter, tensors, config)
+        model = make_model(exporter, tensors, config, args.ane)
         del tensors
         packed.unlink()
         descriptor = ct.utils.MultiFunctionDescriptor()
         for batch in sizes:
             print(f"BT6 batch {batch}: tracing", flush=True)
             planes = validation_planes(exporter, batch)
+            for layer in model.projections:
+                layer.ane = False
             reference = model(planes)
+            for layer in model.projections:
+                layer.ane = args.ane
             if not all(torch.isfinite(output).all() for output in reference):
                 raise ValueError("BT6 reference produced non-finite outputs")
             trace = torch.jit.trace(model, planes, check_trace=False)
@@ -207,9 +228,11 @@ def main():
                 compressed = check_int8_weights(converted, model)
                 print(f"BT6 batch {batch}: MIL built with {compressed} INT8 matrices", flush=True)
             else:
+                check_int8_weights(converted._get_mil_internal(), model)
                 package = tmp / f"b{batch}.mlpackage"
                 converted.save(str(package))
-                loaded = ct.models.MLModel(str(package), compute_units=ct.ComputeUnit.CPU_ONLY)
+                units = ct.ComputeUnit.CPU_AND_NE if args.ane else ct.ComputeUnit.CPU_ONLY
+                loaded = ct.models.MLModel(str(package), compute_units=units)
                 got = loaded.predict({"planes": planes.numpy()})
                 check_predictions(got, reference, batch)
                 descriptor.add_function(str(package), "main", f"b{batch}")
@@ -217,13 +240,13 @@ def main():
             del trace, converted
         if args.build_only:
             return
-        name = args.net.name.removesuffix(".pb.gz") + "-int8"
+        name = args.net.name.removesuffix(".pb.gz") + ("-int8-ane" if args.ane else "-int8")
         descriptor.default_function_name = f"b{sizes[0]}"
         ct.utils.save_multifunction(descriptor, str(args.out / f"{name}.mlpackage"))
     # The extractor validates the BT6 architecture. Pass the original input
     # encoding to lc0, which still handles position encoding on the phone.
     from lc0_to_coreml import network_format
-    meta = dict(name=name, batch_sizes=sizes, precision="int8", input="planes",
+    meta = dict(name=name, batch_sizes=sizes, precision="int8-ane" if args.ane else "int8", input="planes",
                 outputs={name: name for name in output_names}, format=network_format(args.net))
     (args.out / "lc0coreml.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 

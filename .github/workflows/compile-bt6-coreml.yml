@@ -59,6 +59,7 @@ jobs:
       - name: Convert and compile for iOS
         env:
           OMP_NUM_THREADS: "2"
+          BT6_ANE: "1"
         run: bash tools/package_bt6_coreml.sh "$NET" out 1
       - name: Save the compiled archive to the draft release
         env:

@@ -10,6 +10,12 @@ net="$1"
 out="$2"
 sizes="${3:-1}"
 policy="${4:-vanilla}"
+precision=()
+suffix=int8
+if [[ "${BT6_ANE:-0}" == 1 ]]; then
+  precision+=(--ane)
+  suffix=int8-ane
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -32,9 +38,9 @@ python "$lc0/scripts/compile_proto.py" --proto_path="$lc0" --cpp_out="$tmp" "$lc
 python "$tools/bt6_to_coreml.py" --net "$net" --extractor "$tmp/bt6_buffers" \
   --cerestrain "$tmp/train/src/CeresTrainPy" --out "$tmp/model" \
   --exporter "$tmp/ceres/src/Ceres.Chess/NNEvaluators/Base/TensorRT/Plugins/bt6/tools/kovax_bt6/bt6_export_onnx.py" \
-  --batch-sizes "$sizes" --policy-head "$policy"
+  --batch-sizes "$sizes" --policy-head "$policy" ${precision[@]+"${precision[@]}"}
 
-name="$(basename "$net" .pb.gz)-int8"
+name="$(basename "$net" .pb.gz)-$suffix"
 mkdir -p "$out" "$tmp/compiled" "$tmp/archive/$name.lc0coreml"
 xcrun coremlcompiler compile "$tmp/model/$name.mlpackage" "$tmp/compiled" \
   --platform iOS --deployment-target 18.0

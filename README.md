@@ -97,3 +97,9 @@ graph. Core ML stores the calibrated INT8 weight codes and the graph applies
 the checkpoint's activation rounding and scales. The graph uses float32
 operations to evaluate those codes. Core ML chooses which compute units
 execute the graph.
+
+Set `BT6_ANE=1` when running the package script to produce the `int8-ane`
+variant. It uses FP16 for the 96 calibrated projections and keeps their INT8
+weight codes. In LeelaBench select **CPU + Neural Engine** under the native
+Core ML backend. Use **Analyze** on the model to see Core ML's placement on
+your iPhone.
