@@ -74,3 +74,25 @@ Tips:
 * Thermal state is shown on the Benchmark tab. Phones throttle quickly, so let the device cool
   between runs if you want comparable numbers.
 * The first `onnx-coreml` run for a net is slow because Core ML compiles the model.
+
+### Convert a native BT6 net for Core ML
+
+For Kovax's native BT6 1024×24×32h checkpoint with INT8 calibration, use the
+original `.pb.gz` on a Mac with Xcode and a C++20 compiler. Use Python 3.11 or
+3.12 with these dependencies:
+
+```sh
+python -m pip install 'numpy==1.26.4' 'coremltools==9.0' 'torch==2.7.0' onnx
+bash tools/package_bt6_coreml.sh /path/to/BT6-1024x24x32h-swa-7000000.pb.gz out 1,2,4 vanilla
+```
+
+Import the resulting `.lc0coreml.aar` from Files under **Networks** and select
+the native **Core ML** backend on iOS 18 or later. The optional last argument
+selects a policy head and defaults to `vanilla`. The value head defaults to
+`winner`, using the checkpoint's INT8 refit.
+
+This path reuses Kovax's native buffer builder and Lepned's portable BT6
+graph. Core ML stores the calibrated INT8 weight codes and the graph applies
+the checkpoint's activation rounding and scales. The graph uses float32
+operations to evaluate those codes. Core ML chooses which compute units
+execute the graph.

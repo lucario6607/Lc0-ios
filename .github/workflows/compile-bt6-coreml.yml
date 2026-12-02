@@ -1,0 +1,69 @@
+name: Compile BT6 Core ML
+
+on:
+  push:
+    branches: [bt6-coreml]
+  workflow_dispatch:
+
+permissions:
+  # GitHub only exposes draft releases to a credential with push access.
+  contents: write
+
+concurrency:
+  group: bt6-coreml
+
+jobs:
+  compile:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      RELEASE_ID: "465770277"
+      NET: BT6-1024x24x32h-swa-7000000.pb.gz
+      SHA256: a6e4e1d730001d1657a3963f3619a687aa94040496fde9686badcee0053fd5bc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: |
+          python -m pip install 'numpy==1.26.4' 'coremltools==9.0' 'torch==2.7.0' onnx
+          brew list --versions gcc || brew install gcc
+          cxx="$(find "$(brew --prefix gcc)/bin" -name 'g++-[0-9]*' -print | head -n 1)"
+          test -x "$cxx"
+          echo "CXX=$cxx" >> "$GITHUB_ENV"
+      - name: Download and verify the exact checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          test "$(gh api "$endpoint" --jq '.draft')" = true
+          for retry in {1..45}; do
+            asset="$(gh api "$endpoint/assets" --jq ".[] | select(.name == \"$NET\" and .state == \"uploaded\") | .id")"
+            if test -n "$asset"; then break; fi
+            echo "Waiting for the checkpoint upload ($retry/45)"
+            sleep 20
+          done
+          test -n "$asset"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset" > "$NET"
+          echo "$SHA256  $NET" | shasum -a 256 -c
+      - name: Convert and compile for iOS
+        env:
+          OMP_NUM_THREADS: "2"
+        run: bash tools/package_bt6_coreml.sh "$NET" out 1,2,4
+      - name: Save the compiled archive to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          test "$(gh api "$endpoint" --jq '.draft')" = true
+          archive="$(find out -name '*.lc0coreml.aar' -print)"
+          asset_name="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(basename "$archive")"
+          upload="$(gh api "$endpoint" --jq '.upload_url | split("{")[0]')"
+          curl --fail-with-body --silent --show-error \
+            --request POST --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Content-Type: application/octet-stream' \
+            --data-binary "@$archive" "$upload?name=$asset_name" > archive.json
+          jq -e '.state == "uploaded" and .size > 0' archive.json
