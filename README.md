@@ -78,6 +78,7 @@ Tips:
 ### Compare the Metal backends on iOS
 
 The `metal-pr2531-ios` build offers **Metal (baseline FP32)** and **Metal (PR 2531)**.
+This test build omits ONNX Runtime.
 Import the same supported `.pb.gz` net for both, such as BT4. PR 2531 does not
 add native BT6 support. Match the thread count, benchmark mode and batch
 settings. The PR defaults to FP16. To isolate the effect of the graph changes,

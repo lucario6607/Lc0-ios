@@ -45,7 +45,12 @@ jobs:
           key: deps-${{ env.LC0_REF }}-${{ env.ORT_VERSION }}-${{ hashFiles('patches/**', 'scripts/build_lc0.sh') }}
 
       - name: Build lc0 for iOS
-        run: bash scripts/build_lc0.sh
+        run: |
+          if [ -n "$LC0_METAL_PR_REF" ]; then
+            ORT_VERSION= bash scripts/build_lc0.sh
+          else
+            bash scripts/build_lc0.sh
+          fi
 
       # Newest Stockfish commit on master, pinned for this build.
       - name: Resolve Stockfish commit
@@ -112,12 +117,15 @@ jobs:
           echo "::notice::app binary $(stat -f%z "$BIN") bytes; liblc0.a $(stat -f%z app/Vendor/lib/liblc0.a) bytes; $(grep LC0_ONNX app/Vendor/lc0.xcconfig)"
           strings -a "$BIN" > "$RUNNER_TEMP/strings.txt"
           missing=""
-          for backend in metal blas eigen onnx-coreml coreml; do
+          backends=(metal blas eigen coreml)
+          if [ -n "$LC0_METAL_PR_REF" ]; then
+            backends+=(metal-pr2531)
+          else
+            backends+=(onnx-coreml)
+          fi
+          for backend in "${backends[@]}"; do
             grep -qx -- "$backend" "$RUNNER_TEMP/strings.txt" || missing="$missing $backend"
           done
-          if [ -n "$LC0_METAL_PR_REF" ]; then
-            grep -qx -- "metal-pr2531" "$RUNNER_TEMP/strings.txt" || missing="$missing metal-pr2531"
-          fi
           grep -qx -- "speedtest" "$RUNNER_TEMP/strings.txt" || missing="$missing stockfish"
           if [ -n "$missing" ]; then
             echo "::error::backends missing from app binary:$missing"
