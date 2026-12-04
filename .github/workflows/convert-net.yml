@@ -7,7 +7,7 @@ on:
   # Also runs when convert/request.txt changes, so a conversion can be started
   # with a commit.
   push:
-    branches: [main]
+    branches: [main, t3d-coreml-batches-1-24]
     paths: [convert/request.txt, tools/**, .github/workflows/convert-net.yml]
   workflow_dispatch:
     inputs:
@@ -65,27 +65,31 @@ jobs:
       - name: Read request
         id: req
         run: |
+          suffix=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             url='${{ inputs.net_url }}'; sizes='${{ inputs.batch_sizes }}'; variants='${{ inputs.variants }}'
           else
             url="$(sed -n 's/^url=//p' convert/request.txt)"
             sizes="$(sed -n 's/^batch_sizes=//p' convert/request.txt)"
             variants="$(sed -n 's/^variants=//p' convert/request.txt)"
+            suffix="$(sed -n 's/^release_suffix=//p' convert/request.txt)"
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "sizes=${sizes:-2,4,8,12,16,24,32,64}" >> "$GITHUB_OUTPUT"
           echo "variants=${variants:-fp16,w8}" >> "$GITHUB_OUTPUT"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
 
       - name: Download network
         id: net
         env:
           NET_URL: ${{ steps.req.outputs.url }}
+          RELEASE_SUFFIX: ${{ steps.req.outputs.suffix }}
         run: |
           mkdir -p work
           curl -fsSL -o work/net.pb.gz "$NET_URL"
           name="$(basename "${NET_URL%%\?*}")"
           name="${name%.gz}"; name="${name%.pb}"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "name=$name$RELEASE_SUFFIX" >> "$GITHUB_OUTPUT"
           ls -lh work/net.pb.gz
 
       - name: Export to ONNX
@@ -127,15 +131,20 @@ jobs:
 
           # fp16 first: it plays the search that collects real positions.
           convert fp16 || fail work/convert-fp16.log
+          smallest="$(echo "$SIZES" | tr ',' '\n' | sort -n | head -1)"
           echo "::group::collect positions"
           build/lc0-mac/lc0 benchmark --weights= --backend=coreml \
-            "--backend-opts=model='$PWD/work/pkg-fp16/$NAME-fp16.lc0coreml',units=cpu,dump='$PWD/work/positions.f32',dump_max=1024" \
-            --num-positions=34 --nodes=40 --movetime=-1 --threads=1 > work/positions.log 2>&1 || fail work/positions.log
+            "--backend-opts=model='$PWD/work/pkg-fp16/$NAME-fp16.lc0coreml',units=cpu,batch=$smallest,dump='$PWD/work/positions.f32',dump_max=1024" \
+            --num-positions=34 --nodes=40 --movetime=-1 --threads=1 --max-prefetch=0 \
+            > work/positions.log 2>&1 || fail work/positions.log
           tail -5 work/positions.log
           echo "::endgroup::"
           python -c "import os; print('::notice title=Positions::', os.path.getsize('work/positions.f32') // (112*64*4), 'real positions collected')"
 
-          smallest="$(echo "$SIZES" | tr ',' '\n' | sort -n | head -1)"
+          check_sizes="$smallest,8,64"
+          if [ "$GITHUB_REF_NAME" = t3d-coreml-batches-1-24 ]; then
+            check_sizes="$SIZES"
+          fi
           for v in $(echo "$VARIANTS" | tr ',' ' '); do
             # Extra variants are experiments: skip one that fails instead of losing the rest.
             if [ "$v" != fp16 ] && ! convert "$v"; then
@@ -145,7 +154,7 @@ jobs:
             fi
             if ! python tools/verify_coreml.py --onnx work/net.onnx --package "work/$v/$NAME-$v.mlpackage" \
               --meta "work/$v/lc0coreml.json" --positions work/positions.f32 \
-              --batch-sizes "$smallest,8,64" --units CPU_ONLY > "work/verify-$v.log" 2>&1; then
+              --batch-sizes "$check_sizes" --units CPU_ONLY > "work/verify-$v.log" 2>&1; then
               [ "$v" = fp16 ] && fail "work/verify-$v.log"
               echo "::warning title=Skipped $v::accuracy check failed"
               report "work/verify-$v.log" warning
@@ -162,6 +171,7 @@ jobs:
         with:
           tag_name: coreml-${{ steps.net.outputs.name }}
           name: "Core ML: ${{ steps.net.outputs.name }}"
+          make_latest: ${{ github.ref_name == 't3d-coreml-batches-1-24' && 'false' || 'legacy' }}
           body: |
             Converted from ${{ steps.req.outputs.url }}
             Batch sizes: ${{ steps.req.outputs.sizes }}
