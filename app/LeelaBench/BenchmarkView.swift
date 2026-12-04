@@ -368,7 +368,9 @@ struct BenchmarkView: View {
         } footer: {
             switch config.backend {
             case .metal:
-                Text("Runs on the GPU in FP32 (lc0's Metal backend has no FP16 mode).")
+                Text("Runs the existing Metal backend on the GPU in FP32.")
+            case .metalPR:
+                Text("Runs PR 2531 on the GPU. Defaults to FP16. Enter precision=fp32 to compare both backends at the same precision, or max_batch=16 to cap the graph sizes.")
             case .onnxCoreML:
                 Text("Core ML decides per layer where to run within the allowed units, and always keeps the CPU as a fallback. The first run per network is slow while Core ML compiles it.")
             case .coreml:

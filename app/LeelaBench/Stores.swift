@@ -332,6 +332,9 @@ enum BuildInfo {
     static var hasOnnx: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "LC0Onnx") as? String) == "true"
     }
+    static var hasMetalPR: Bool {
+        (Bundle.main.object(forInfoDictionaryKey: "LC0MetalPR") as? String) == "true"
+    }
 }
 
 enum DeviceInfo {

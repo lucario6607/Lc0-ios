@@ -11,6 +11,7 @@
 #   ORT_VERSION  ONNX Runtime iOS version, or ""   (default: 1.30.0)
 #                to build without onnx-coreml/onnx-cpu
 #   IOS_MIN      iOS deployment target             (default: 16.0)
+#   LC0_METAL_PR_REF  optional pinned PR 2531 revision to build beside Metal
 set -euo pipefail
 
 LC0_REF="${LC0_REF:-release/0.33}"
@@ -32,6 +33,19 @@ if [ ! -d "$WORK/lc0/.git" ]; then
 fi
 LC0_REV="$(git -C "$WORK/lc0" rev-parse --short HEAD)"
 echo "lc0 $LC0_REF @ $LC0_REV"
+
+METAL_PR=false
+if [ -n "${LC0_METAL_PR_REF:-}" ]; then
+  PR_SOURCE="$WORK/lc0-metal-pr2531"
+  git init -q "$PR_SOURCE"
+  git -C "$PR_SOURCE" fetch -q --depth 1 https://github.com/LeelaChessZero/lc0.git "$LC0_METAL_PR_REF"
+  git -C "$PR_SOURCE" checkout -q --detach FETCH_HEAD
+  python3 "$ROOT/scripts/prepare_metal_pr.py" "$WORK/lc0" "$PR_SOURCE"
+  METAL_PR=true
+  echo "Metal PR 2531 @ $(git -C "$PR_SOURCE" rev-parse --short HEAD)"
+else
+  python3 "$ROOT/scripts/prepare_metal_pr.py" "$WORK/lc0"
+fi
 
 # --- ONNX Runtime (static iOS framework from the onnxruntime-c pod) ---------
 ORT_DIR="$WORK/onnxruntime-$ORT_VERSION"
@@ -168,6 +182,7 @@ OTHER_LDFLAGS = \$(inherited) $LDFLAGS \$(SF_LDFLAGS)
 LC0_VERSION_INFO = $LC0_REF ($LC0_REV)
 LC0_ONNX = $ONNX_BUILT
 LC0_COREML = true
+LC0_METAL_PR = $METAL_PR
 EOF
 
 echo "::notice::Built lc0 $LC0_REF ($LC0_REV), onnx=$ONNX_BUILT, liblc0.a $(stat -f%z "$VENDOR/lib/liblc0.a") bytes, $(wc -l < "$WORK/deps.txt") dependency archives"

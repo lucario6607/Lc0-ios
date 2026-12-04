@@ -45,7 +45,9 @@ enum BenchMode: String, CaseIterable, Codable, Identifiable {
 }
 
 enum Backend: String, CaseIterable, Codable, Identifiable {
-    case metal, blas, eigen
+    case metal
+    case metalPR = "metal-pr2531"
+    case blas, eigen
     case onnxCoreML = "onnx-coreml"
     case onnxCPU = "onnx-cpu"
     case coreml
@@ -55,7 +57,8 @@ enum Backend: String, CaseIterable, Codable, Identifiable {
 
     var title: String {
         switch self {
-        case .metal: return "Metal (GPU)"
+        case .metal: return BuildInfo.hasMetalPR ? "Metal (baseline FP32)" : "Metal (GPU)"
+        case .metalPR: return "Metal (PR 2531)"
         case .blas: return "BLAS (CPU, Accelerate)"
         case .eigen: return "Eigen (CPU)"
         case .onnxCoreML: return "Core ML (via ONNX)"
@@ -69,6 +72,7 @@ enum Backend: String, CaseIterable, Codable, Identifiable {
     var optionsHint: String {
         switch self {
         case .metal: return "batch=64"
+        case .metalPR: return "precision=fp16,max_batch=16"
         case .blas, .eigen: return "batch_size=256"
         case .onnxCoreML, .onnxCPU: return "batch=64"
         case .coreml, .multiplex, .random: return ""
@@ -85,7 +89,9 @@ enum Backend: String, CaseIterable, Codable, Identifiable {
 
     static var available: [Backend] {
         allCases.filter {
-            (!$0.isOnnx || BuildInfo.hasOnnx) && (($0 != .coreml && $0 != .multiplex) || BuildInfo.hasCoreML)
+            (!$0.isOnnx || BuildInfo.hasOnnx)
+                && (($0 != .coreml && $0 != .multiplex) || BuildInfo.hasCoreML)
+                && ($0 != .metalPR || BuildInfo.hasMetalPR)
         }
     }
 }
@@ -240,6 +246,15 @@ struct BenchConfig: Codable, Equatable {
     }
 
     var effectivePrecision: String {
+        if backend == .metalPR {
+            for option in backendOpts.split(separator: ",").reversed() {
+                let fields = option.split(separator: "=", maxSplits: 1)
+                if fields.count == 2 && fields[0].trimmingCharacters(in: .whitespaces) == "precision" {
+                    return fields[1].trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return "fp16"
+        }
         switch precision {
         case .fp16: return "fp16"
         case .fp32: return "fp32"

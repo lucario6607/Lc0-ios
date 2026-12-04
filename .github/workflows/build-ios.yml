@@ -2,7 +2,7 @@ name: Build iOS app
 
 on:
   push:
-    branches: [main]
+    branches: [main, metal-pr2531-ios]
     tags: ["v*"]
     paths-ignore: [tools/**, convert/**, .github/workflows/convert-net.yml]
   pull_request:
@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 90
     env:
       LC0_REF: ${{ inputs.lc0_ref || 'release/0.33' }}
+      LC0_METAL_PR_REF: ${{ github.ref_name == 'metal-pr2531-ios' && '27e558df37e0e1a909b342451067653e443f7f48' || '' }}
       ORT_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.ort_version || '1.30.0' }}
     steps:
       - uses: actions/checkout@v4
@@ -114,6 +115,9 @@ jobs:
           for backend in metal blas eigen onnx-coreml coreml; do
             grep -qx -- "$backend" "$RUNNER_TEMP/strings.txt" || missing="$missing $backend"
           done
+          if [ -n "$LC0_METAL_PR_REF" ]; then
+            grep -qx -- "metal-pr2531" "$RUNNER_TEMP/strings.txt" || missing="$missing metal-pr2531"
+          fi
           grep -qx -- "speedtest" "$RUNNER_TEMP/strings.txt" || missing="$missing stockfish"
           if [ -n "$missing" ]; then
             echo "::error::backends missing from app binary:$missing"

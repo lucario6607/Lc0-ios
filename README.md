@@ -74,3 +74,17 @@ Tips:
 * Thermal state is shown on the Benchmark tab. Phones throttle quickly, so let the device cool
   between runs if you want comparable numbers.
 * The first `onnx-coreml` run for a net is slow because Core ML compiles the model.
+
+### Compare the Metal backends on iOS
+
+The `metal-pr2531-ios` build offers **Metal (baseline FP32)** and **Metal (PR 2531)**.
+Import the same supported `.pb.gz` net for both, such as BT4. PR 2531 does not
+add native BT6 support. Match the thread count, benchmark mode and batch
+settings. The PR defaults to FP16. To isolate the effect of the graph changes,
+also run the PR with `precision=fp32` in its Options field.
+
+Start with a small test. For example, use one thread and batch sizes 1–16 in
+Backend mode and set `max_batch=16` for PR 2531. Its Metal executables are
+compiled lazily on the GPU and cached per batch bucket. The initial compile
+and cached executables can still consume significant memory. Restart the app
+between cold runs, and keep the device at a similar temperature for each test.
